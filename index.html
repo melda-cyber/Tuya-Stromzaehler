@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <title>Tuya Smart Meter Auswertung</title>
+    <style>
+        :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --accent: #38bdf8; --green: #4ade80; --muted: #94a3b8; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 16px; max-width: 800px; margin: auto; }
+        h1 { font-size: 1.35rem; margin: 0 0 4px 0; }
+        .sub { color: var(--muted); font-size: 0.85rem; margin-bottom: 10px; }
+        #status { font-size: 0.85rem; color: var(--accent); margin-bottom: 14px; font-weight: bold; }
+        .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 16px; }
+        .card { background: var(--card); padding: 14px; border-radius: 12px; }
+        .card-title { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; }
+        .val { font-size: 1.45rem; font-weight: bold; margin: 4px 0; }
+        .detail { font-size: 0.8rem; color: var(--muted); }
+        .active-day { color: var(--green); font-weight: bold; }
+        .settings { background: var(--card); padding: 14px; border-radius: 12px; margin-bottom: 16px; font-size: 0.88rem; }
+        .settings input { width: 75px; background: #0f172a; color: white; border: 1px solid #334155; padding: 5px 8px; border-radius: 6px; text-align: right; }
+        .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        table { width: 100%; border-collapse: collapse; background: var(--card); border-radius: 12px; overflow: hidden; font-size: 0.86rem; margin-bottom: 18px; }
+        th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid #334155; }
+        th { background: #0f172a; color: var(--muted); }
+        button { background: var(--accent); color: #0f172a; border: none; padding: 10px; border-radius: 8px; font-weight: bold; width: 100%; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+    <h1>🔌 Tuya Smart Meter (> 1 kWh/Tag)</h1>
+    <div class="sub">HT 40 ct (05–24 Uhr) · NT 30 ct (00–05 Uhr)</div>
+    <div id="status">Lade Messdaten...</div>
+
+    <div class="grid">
+        <div class="card">
+            <div class="card-title">Heute (Tag)</div>
+            <div class="val" id="today-eur">0,00 €</div>
+            <div class="detail" id="today-kwh">0,00 kWh (HT: 0,00 | NT: 0,00)</div>
+        </div>
+        <div class="card">
+            <div class="card-title">Aktueller Monat</div>
+            <div class="val" id="month-eur">0,00 €</div>
+            <div class="detail" id="month-kwh">0,00 kWh (nur Tage > 1 kWh)</div>
+        </div>
+    </div>
+
+    <div class="settings">
+        <div class="row">
+            <span>Zähler-Teiler (100 = 0,01 kWh, 1000 = Wh):</span>
+            <input type="number" id="divisor" value="100" step="1">
+        </div>
+        <div class="row">
+            <span>Tagesschwelle (mindestens):</span>
+            <div><input type="number" id="threshold" value="1.00" step="0.1"> kWh</div>
+        </div>
+        <div class="row">
+            <span>HT-Preis (05–24 Uhr):</span>
+            <div><input type="number" id="ht-ct" value="40.00" step="0.1"> ct</div>
+        </div>
+        <div class="row">
+            <span>NT-Preis (00–05 Uhr):</span>
+            <div><input type="number" id="nt-ct" value="30.00" step="0.1"> ct</div>
+        </div>
+        <button onclick="render()">Neu berechnen</button>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Datum</th>
+                <th>HT / NT (kWh)</th>
+                <th>Gesamt</th>
+                <th>Kosten (>1 kWh)</th>
+            </tr>
+        </thead>
+        <tbody id="daily-table">
+            <tr><td colspan="4">Warte auf Messwerte...</td></tr>
+        </tbody>
+    </table>
+
+<script>
+    let rawData = { lastRaw: null, hours: [], rawStatus: [] };
+
+    function render() {
+        const div = parseFloat(document.getElementById("divisor").value) || 1;
+        const limit = parseFloat(document.getElementById("threshold").value) || 1.0;
+        const htRate = (parseFloat(document.getElementById("ht-ct").value) || 40) / 100;
+        const ntRate = (parseFloat(document.getElementById("nt-ct").value) || 30) / 100;
+
+        const days = new Map();
+        (rawData.hours || []).forEach(item => {
+            const d = new Date(item.ts);
+            const dateKey = d.toLocaleDateString("sv-SE");
+            const h = d.getHours();
+            const kwh = (item.deltaRaw || 0) / div;
+
+            if (!days.has(dateKey)) days.set(dateKey, { ht: 0, nt: 0 });
+            const entry = days.get(dateKey);
+            const measHour = (h === 0) ? 23 : h - 1;
+            if (measHour >= 0 && measHour < 5) entry.nt += kwh;
+            else entry.ht += kwh;
+        });
+
+        const now = new Date();
+        const todayKey = now.toLocaleDateString("sv-SE");
+        const curMonthPrefix = todayKey.slice(0, 7);
+
+        let monthEur = 0, monthKwh = 0;
+        const tbody = document.getElementById("daily-table");
+        tbody.innerHTML = "";
+
+        const sortedDays = Array.from(days.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+
+        sortedDays.forEach(([dateKey, val]) => {
+            const totalKwh = val.ht + val.nt;
+            const active = totalKwh > limit;
+            const costEur = active ? (val.ht * htRate + val.nt * ntRate) : 0;
+
+            if (dateKey === todayKey) {
+                document.getElementById("today-eur").innerText = costEur.toFixed(2).replace(".", ",") + " €";
+                document.getElementById("today-kwh").innerText = `${totalKwh.toFixed(2).replace(".", ",")} kWh (HT: ${val.ht.toFixed(2)} | NT: ${val.nt.toFixed(2)})`;
+            }
+
+            if (dateKey.startsWith(curMonthPrefix) && active) {
+                monthEur += costEur;
+                monthKwh += totalKwh;
+            }
+
+            const statusText = active
+                ? `<span class="active-day">${costEur.toFixed(2).replace(".", ",")} €</span>`
+                : `<span style="color:#64748b;">0,00 € (≤ 1 kWh)</span>`;
+
+            tbody.innerHTML += `<tr>
+                <td>${dateKey.split("-").reverse().join(".")}</td>
+                <td>${val.ht.toFixed(2)} / ${val.nt.toFixed(2)}</td>
+                <td><strong>${totalKwh.toFixed(2)} kWh</strong></td>
+                <td>${statusText}</td>
+            </tr>`;
+        });
+
+        document.getElementById("month-eur").innerText = monthEur.toFixed(2).replace(".", ",") + " €";
+        document.getElementById("month-kwh").innerText = `${monthKwh.toFixed(2).replace(".", ",")} kWh erfasst (${curMonthPrefix})`;
+    }
+
+    async function loadTuya() {
+        const status = document.getElementById("status");
+        try {
+            const res = await fetch("tuya_daten.json?t=" + Date.now());
+            rawData = await res.json();
+            render();
+            const stand = rawData.lastRaw !== null ? (rawData.lastRaw / (parseFloat(document.getElementById("divisor").value) || 1)).toFixed(2) + " kWh" : "noch kein Energie-Code erkannt";
+            status.innerText = "✅ Aktuell · Zählerstand: " + stand;
+        } catch (e) {
+            status.innerHTML = `<span style="color:#f87171;">❌ Fehler: ${e.message}</span>`;
+        }
+    }
+
+    loadTuya();
+</script>
+</body>
+</html>
