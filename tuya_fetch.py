@@ -3,7 +3,7 @@ import os, time, hmac, hashlib, json, urllib.request
 CLIENT_ID = os.environ["TUYA_CLIENT_ID"].strip()
 SECRET = os.environ["TUYA_SECRET"].strip()
 DEVICE_ID = os.environ["TUYA_DEVICE_ID"].strip()
-BASE_URL = "https://tuyaeu.com"
+BASE_URL = "https://openapi.tuyaeu.com"
 
 def tuya_get(path, access_token=""):
     t = str(int(time.time() * 1000))
