@@ -1,0 +1,31 @@
+name: Tuya SmartMeter auslesen
+
+on:
+  schedule:
+    - cron: '59 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  read-tuya:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository laden
+        uses: actions/checkout@v4
+
+      - name: Tuya Zählerstand abrufen
+        env:
+          TUYA_CLIENT_ID: ${{ secrets.TUYA_CLIENT_ID }}
+          TUYA_SECRET: ${{ secrets.TUYA_SECRET }}
+          TUYA_DEVICE_ID: ${{ secrets.TUYA_DEVICE_ID }}
+        run: python3 tuya_fetch.py
+
+      - name: tuya_daten.json speichern
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add tuya_daten.json
+          git diff --staged --quiet || git commit -m "Tuya Update"
+          git push
